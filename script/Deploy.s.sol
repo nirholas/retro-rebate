@@ -30,25 +30,56 @@ import {RetroRebateHook} from "src/hooks/RetroRebateHook.sol";
  * Salt mining is a view loop that never reaches the chain, but it does consume script gas; some chains need
  * `--gas-limit 30000000000` or it fails with `EvmError: OutOfGas` inside the miner.
  *
- * Requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`). Re-running is safe: a hook already
+ * Requires `SKIM_BPS` and `EPOCH_LENGTH` in the environment: the rebate skim (hundredths of a bip) and the epoch
+ * length (seconds) are constructor arguments that cannot change afterwards. For example, the values the tests use:
+ *
+ *   SKIM_BPS=5000 EPOCH_LENGTH=86400
+ *
+ * Also requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`). Re-running is safe: a hook already
  * deployed at its mined address is reported and skipped rather than redeployed.
  */
 contract DeployRetroRebate is Script {
     uint160 internal constant FLAGS = uint160(Hooks.AFTER_INITIALIZE_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG);
 
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint24 public _skimBps;
+    /// @dev `SKIM_BPS` does not fit the hook's `uint24`.
+    error SkimValueTooLarge(uint256 value);
 
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint32 public _epochLength;
+    /// @dev `EPOCH_LENGTH` does not fit the hook's `uint32`.
+    error EpochValueTooLarge(uint256 value);
 
+    /// @notice Reads the skim from `SKIM_BPS`, in hundredths of a bip (`100000` is 10%, the hook's ceiling).
+    /// @dev The skim is part of what the pool is and cannot change after deployment, so it is supplied by whoever
+    /// deploys rather than baked into the script.
+    function skimFromEnv() public view returns (uint24) {
+        return checkedSkim(vm.envUint("SKIM_BPS"));
+    }
+
+    /// @notice Narrows a skim to the hook's `uint24`, refusing a value that would silently truncate.
+    function checkedSkim(uint256 value) public pure returns (uint24) {
+        if (value > type(uint24).max) revert SkimValueTooLarge(value);
+        return uint24(value);
+    }
+
+    /// @notice Reads the epoch length in seconds from `EPOCH_LENGTH`. The hook's constructor rejects zero.
+    function epochLengthFromEnv() public view returns (uint32) {
+        return checkedEpochLength(vm.envUint("EPOCH_LENGTH"));
+    }
+
+    /// @notice Narrows an epoch length to the hook's `uint32`, refusing a value that would silently truncate.
+    function checkedEpochLength(uint256 value) public pure returns (uint32) {
+        if (value > type(uint32).max) revert EpochValueTooLarge(value);
+        return uint32(value);
+    }
 
     function run() external {
         IPoolManager manager = Chains.poolManager(block.chainid);
         require(address(manager) != address(0), "no Uniswap v4 PoolManager known for this chain");
 
+        uint24 skimBps = skimFromEnv();
+        uint32 epochLength = epochLengthFromEnv();
+
         bytes memory creationCode = type(RetroRebateHook).creationCode;
-        bytes memory constructorArgs = abi.encode(manager, _skimBps, _epochLength);
+        bytes memory constructorArgs = abi.encode(manager, skimBps, epochLength);
 
         (address predicted, bytes32 salt) =
             HookMiner.find(Chains.CREATE2_DEPLOYER, FLAGS, creationCode, constructorArgs);
@@ -63,7 +94,7 @@ contract DeployRetroRebate is Script {
         }
 
         vm.startBroadcast();
-        RetroRebateHook hook = new RetroRebateHook{salt: salt}(manager, _skimBps, _epochLength);
+        RetroRebateHook hook = new RetroRebateHook{salt: salt}(manager, skimBps, epochLength);
         vm.stopBroadcast();
 
         require(address(hook) == predicted, "mined address did not match the deployment");

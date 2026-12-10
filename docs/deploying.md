@@ -14,6 +14,8 @@ This hook needs `0x1044` in those bits, from claiming:
 
 ```bash
 export PRIVATE_KEY=0x...
+export SKIM_BPS=5000        # hundredths of a bip, at most 100000
+export EPOCH_LENGTH=86400   # seconds, not zero
 export RPC_URL=https://mainnet.base.org
 
 # Dry run. Mines the salt, prints the address, sends nothing.
