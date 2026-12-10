@@ -1,12 +1,13 @@
 # retro-rebate
 
-> A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.
+> A Uniswap v4 hook (Solidity, Foundry) that skims each swap into a per-epoch pot and pays it back to traders pro rata by volume once the epoch closes, with no Merkle root. Unaudited.
 
 retro-rebate is an open-source repository by nirholas, part of the three.ws ecosystem.
 
 ## Docs
 
 - [README](https://github.com/nirholas/retro-rebate/blob/HEAD/README.md): install, usage and reference
+- [FAQ](https://github.com/nirholas/retro-rebate/blob/HEAD/README.md#faq)
 - [How it works](https://github.com/nirholas/retro-rebate/blob/HEAD/README.md#how-it-works)
 - [Prior art](https://github.com/nirholas/retro-rebate/blob/HEAD/README.md#prior-art)
 - [Where it does not help](https://github.com/nirholas/retro-rebate/blob/HEAD/README.md#where-it-does-not-help)

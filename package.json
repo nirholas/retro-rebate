@@ -2,7 +2,7 @@
   "name": "retro-rebate",
   "version": "1.0.0",
   "private": true,
-  "description": "A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.",
+  "description": "A Uniswap v4 hook (Solidity, Foundry) that skims each swap into a per-epoch pot and pays it back to traders pro rata by volume once the epoch closes, with no Merkle root. Unaudited.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -16,11 +16,10 @@
     "defi",
     "amm",
     "solidity",
-    "rebate",
-    "volume",
-    "epochs",
-    "no-merkle",
-    "no-admin"
+    "foundry",
+    "volume-rebate",
+    "trading-rewards",
+    "epochs"
   ],
   "scripts": {
     "build": "node web/build.mjs",

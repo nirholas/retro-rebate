@@ -2,6 +2,8 @@
 
 ## From Solidity
 
+The constructor takes `(poolManager, skimBps, epochLength)`. `skimBps` is in hundredths of a bip (at most `100000`) and `epochLength` is in seconds (not zero). Both are fixed for the life of the deployment.
+
 ```solidity
 import {RetroRebateHook} from "retro-rebate/src/hooks/RetroRebateHook.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -18,6 +20,8 @@ poolManager.initialize(key, startingSqrtPriceX96);
 ```
 
 ## From TypeScript
+
+`@hookforge/sdk` is not published to npm. Build it from a clone of [HookForge](https://github.com/nirholas/hookforge) (`npm run build -w @hookforge/registry -w @hookforge/sdk`).
 
 ```ts
 import {getHook, hookAddress, poolKeyFor, poolId} from "@hookforge/sdk";

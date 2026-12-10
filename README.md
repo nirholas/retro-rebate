@@ -1,18 +1,23 @@
 # RetroRebate
 
-<!-- three.ws:badges -->
-[![GitHub stars](https://img.shields.io/github/stars/nirholas/retro-rebate?style=flat&logo=github)](https://github.com/nirholas/retro-rebate/stargazers) [![License](https://img.shields.io/github/license/nirholas/retro-rebate?style=flat)](https://github.com/nirholas/retro-rebate/blob/HEAD/LICENSE) [![Last commit](https://img.shields.io/github/last-commit/nirholas/retro-rebate?style=flat)](https://github.com/nirholas/retro-rebate/commits) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat)](https://github.com/nirholas/retro-rebate/pulls) [![AI agent friendly](https://img.shields.io/badge/AI%20agents-AGENTS.md%20%2B%20llms.txt-6d5dfc?style=flat)](https://github.com/nirholas/retro-rebate/blob/HEAD/AGENTS.md)
-<!-- /three.ws:badges -->
-
-
-**A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.**
-
-A production Uniswap v4 hook. It holds no funds and takes no fee for itself. No owner, no pause switch, no upgrade path.
+RetroRebate is a Uniswap v4 hook (Solidity, Foundry) that pays traders a volume rebate out of the pool's own flow: it skims a slice of every swap into the current epoch's pot, and once the epoch has closed each trader claims `pot x their volume / total volume` on-chain, with no Merkle root and no off-chain computation. **Unaudited.**
 
 - **Site:** https://retro-rebate.pages.dev
 - **Catalogue:** https://hookforge.pages.dev
 - **Contract:** [`src/hooks/RetroRebateHook.sol`](src/hooks/RetroRebateHook.sol)
 - **Licence:** Apache-2.0
+
+## What it does
+
+| | |
+|---|---|
+| Callbacks | `afterInitialize`, `afterSwap`, `afterSwapReturnsDelta` (address mask `0x1044`) |
+| Pool fee | Static. The pool's own LP fee is not changed. |
+| Skim | `skimBps`, in hundredths of a bip, taken from the unspecified currency of each swap. Ceiling 100000 (10%). |
+| Where the skim sits | In the hook, as ERC-6909 claims on the `PoolManager`, booked to the pot (`pot0`, `pot1`) of the epoch it landed in. The hook holds the pots until traders claim. |
+| Epochs | `epochLength` seconds, aligned to absolute time: epoch = `timestamp / epochLength`. |
+| Pools served | One. The first pool initialized with the hook is bound; any other reverts `WrongPool`. |
+| Admin | No owner, no pause switch, no upgrade path. `skimBps` and `epochLength` are constructor arguments and cannot change. |
 
 ## How it works
 
@@ -34,18 +39,34 @@ The rebate arrives after the epoch ends, so it is worth less than the same value
 
 ## Using it
 
-Uniswap v4 removed `hookData` from `initialize`, so per-pool parameters arrive out of band. Fix them for a pool key whose pool does not exist yet, then initialize. Nobody can change them afterwards, including you.
+`skimBps` and `epochLength` are constructor arguments, so they are fixed per deployment. `skimBps` is in hundredths of a bip (`5000` is 0.5%; the ceiling `100000` is 10%, above which the constructor reverts `SkimTooLarge`). `epochLength` is in seconds and must not be zero (`InvalidEpoch`).
 
 ```solidity
-// This hook needs no configuration.
+// Deployed at a CREATE2 address whose low bits are 0x1044 (script/Deploy.s.sol mines the salt).
+RetroRebateHook hook = new RetroRebateHook{salt: salt}(poolManager, 5_000, 1 days);
 
-poolManager.initialize(key, startingSqrtPriceX96);
+PoolKey memory key = PoolKey(currency0, currency1, 3000, 60, IHooks(address(hook)));
+poolManager.initialize(key, startingSqrtPriceX96);   // binds this pool to the hook
 ```
 
+Volume is credited to the address a swap names in `hookData`: pass `abi.encode(trader)` to credit `trader`. With empty `hookData` the volume is credited to the `sender` the hook sees, which is the router that called the `PoolManager`. No signature is needed: naming somebody else only gives away your own rebate.
+
+```solidity
+// swap with hookData = abi.encode(trader): volume goes to `trader`
+
+uint256 epoch = hook.currentEpoch() - 1;               // a closed epoch
+(uint256 owed0, uint256 owed1) = hook.claimable(epoch, trader);
+hook.claim(epoch, recipient);                          // called by `trader`; pays both currencies as real tokens
+```
+
+`claim` reverts `EpochNotClosed` for the running epoch, `AlreadyClaimed` the second time, and `NothingToClaim` if the caller traded nothing in that epoch.
 
 ### Parameters
 
-This hook takes no per-pool configuration.
+| Constructor argument | Meaning | Limits |
+|---|---|---|
+| `skimBps` | Share of each swap sent to the epoch pot, in hundredths of a bip | At most `100000` (10%), else `SkimTooLarge` |
+| `epochLength` | Epoch length in seconds | Greater than zero, else `InvalidEpoch` |
 
 ## What it reverts with
 
@@ -92,7 +113,7 @@ forge build
 forge test
 ```
 
-Foundry 1.7 or newer, Solidity 0.8.26, EVM version `cancun` (Uniswap v4 requires transient storage).
+Solidity 0.8.26, EVM version `cancun` (Uniswap v4 requires transient storage). Tested with Foundry 1.10.1.
 
 ## Deploy
 
@@ -104,38 +125,58 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL
 forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --verify
 ```
 
-Needs `PRIVATE_KEY` in the environment and a funded deployer on the target chain. See [`docs/deploying.md`](docs/deploying.md).
+Needs `PRIVATE_KEY`, `SKIM_BPS` and `EPOCH_LENGTH` in the environment (both are constructor arguments and cannot change afterwards; see `.env.example`) and a funded deployer on the target chain. See [`docs/deploying.md`](docs/deploying.md).
 
 ## Status
 
-**Unaudited.** Built to an audited shape, on OpenZeppelin's audited hook bases, and tested against a real `PoolManager`. No third party has reviewed it. Read "where it does not help" above before putting money behind it.
+**Unaudited.** Built on OpenZeppelin's `uniswap-hooks` base contracts and tested against a real `PoolManager` with 12 hook tests and 4 deploy-script tests. No third party has reviewed it. Read "where it does not help" above before putting money behind it.
 
 Not affiliated with Uniswap Labs.
 
-## Star History
+## FAQ
 
-[![Star History Chart](https://api.star-history.com/svg?repos=nirholas/retro-rebate&type=Date)](https://www.star-history.com/#nirholas/retro-rebate&Date)
+### What does RetroRebate do?
+
+It rebates trading volume without a Merkle tree. Each swap sends `skimBps` of its unspecified currency into the pot of the epoch it happens in and records the swap's volume against an account. When the epoch is over both numbers are final, so a claim is one multiplication: `pot(epoch) x volume(epoch, account) / totalVolume(epoch)`.
+
+### Why no Merkle root?
+
+Nothing needs to be computed off-chain. Whoever posts a Merkle root chooses who is in the tree and can publish late or never. Here the totals are on-chain and fixed once an epoch closes, so nobody can withhold or change a rebate.
+
+### When can a trader claim?
+
+Only after the epoch has ended. `claimable` returns zero for the running epoch and `claim` reverts `EpochNotClosed`. The rebate therefore arrives later than a discount taken at the point of trade, which is the limitation the README states under "Where it does not help".
+
+### How is volume measured?
+
+By the skim taken from each swap's unspecified currency, summed across both currencies. It is consistent within one currency but not across the pair, so volume is not normalised by price.
+
+### Who gets the credit for a swap?
+
+The address encoded in the swap's `hookData` if it is a 32-byte ABI-encoded address, otherwise the `sender` the hook sees (normally the router). No signature is required.
+
+### Does the hook hold funds?
+
+Yes. The skim is held by the hook as ERC-6909 claims on the `PoolManager`, booked to its epoch's pot, until traders claim. There is no owner and no sweep function, so a share that is never claimed stays in the hook.
+
+### Can one deployment serve several pools?
+
+No. It binds the first pool initialized with it, and every other pool reverts `WrongPool`.
+
+### Is it audited?
+
+No. Nobody outside this repository has reviewed it. Read the contract, "Where it does not help" above, and `test/RetroRebateHook.t.sol` first.
+
+### How do I deploy it and run the tests?
+
+`forge test` runs the suite (16 tests passed with Foundry 1.10.1 on 2026-12-10). To deploy, set `PRIVATE_KEY`, `SKIM_BPS` and `EPOCH_LENGTH` and run `forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast`. The script mines the CREATE2 salt for the `0x1044` address bits.
 
 <!-- three.ws:growth -->
-## Support the project
-
-If retro-rebate saves you time, **[star it on GitHub](https://github.com/nirholas/retro-rebate)**. Stars are how other developers and AI agents find the repositories worth trusting, and they cost you one click.
-
-Know someone who would use it? [Post on X](https://twitter.com/intent/tweet?text=retro-rebate%3A%20A%20volume%20rebate%20the%20pool%20pays%20out%20of%20its%20own%20flow%2C%20settled%20on-chain%20at%20the%20end%20of%20each%20epoch%2C%20with&url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fretro-rebate) · [Share on Bluesky](https://bsky.app/intent/compose?text=retro-rebate%3A%20A%20volume%20rebate%20the%20pool%20pays%20out%20of%20its%20own%20flow%2C%20settled%20on-chain%20at%20the%20end%20of%20each%20epoch%2C%20with%20https%3A%2F%2Fgithub.com%2Fnirholas%2Fretro-rebate) · [Share on LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fretro-rebate) · [Submit to Hacker News](https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fgithub.com%2Fnirholas%2Fretro-rebate&t=retro-rebate%3A%20A%20volume%20rebate%20the%20pool%20pays%20out%20of%20its%20own%20flow%2C%20settled%20on-chain%20at%20the%20end%20of%20each%20epoch%2C%20with) · [Share on Reddit](https://www.reddit.com/submit?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fretro-rebate&title=retro-rebate%3A%20A%20volume%20rebate%20the%20pool%20pays%20out%20of%20its%20own%20flow%2C%20settled%20on-chain%20at%20the%20end%20of%20each%20epoch%2C%20with)
-
-## Built for AI agents too
-
-Coding agents and LLM tooling can read this repo directly: [AGENTS.md](./AGENTS.md), [llms.txt](./llms.txt), [llms-full.txt](./llms-full.txt). Point an agent at `https://github.com/nirholas/retro-rebate` and it has the context it needs.
-
 ## More from the same author
 
 - [All repositories by nirholas](https://github.com/nirholas/nirholas#readme): the full catalog, grouped by topic
 - [three.ws](https://three.ws): the platform for 3D AI agents with Solana wallets, a skill marketplace and x402 payments
 - Questions or ideas: [open an issue](https://github.com/nirholas/retro-rebate/issues) or [start a discussion](https://github.com/nirholas/retro-rebate/discussions)
-
-## Contributors
-
-[![Contributors](https://contrib.rocks/image?repo=nirholas/retro-rebate)](https://github.com/nirholas/retro-rebate/graphs/contributors)
 
 <!-- /three.ws:growth -->
 
