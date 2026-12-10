@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RetroRebate: A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it</title>
-<meta name="description" content="A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.">
+<title>RetroRebate: Uniswap v4 hook that pays volume rebates per epoch</title>
+<meta name="description" content="RetroRebate is an unaudited Uniswap v4 hook that skims each swap into a per-epoch pot and pays it back to traders pro rata by volume after the epoch closes, with no Merkle root.">
 <link rel="canonical" href="https://retro-rebate.pages.dev/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#07080b">
@@ -12,20 +12,20 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RetroRebate">
 <meta property="og:title" content="RetroRebate">
-<meta property="og:description" content="A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.">
+<meta property="og:description" content="RetroRebate is an unaudited Uniswap v4 hook that skims each swap into a per-epoch pot and pays it back to traders pro rata by volume after the epoch closes, with no Merkle root.">
 <meta property="og:url" content="https://retro-rebate.pages.dev/">
 <meta property="og:image" content="https://retro-rebate.pages.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="RetroRebate">
-<meta name="twitter:description" content="A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.">
+<meta name="twitter:description" content="RetroRebate is an unaudited Uniswap v4 hook that skims each swap into a per-epoch pot and pays it back to traders pro rata by volume after the epoch closes, with no Merkle root.">
 <meta name="twitter:image" content="https://retro-rebate.pages.dev/og.png">
 
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="alternate" type="text/plain" title="For language models" href="/llms.txt">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"RetroRebate","description":"A volume rebate the pool pays out of its own flow, settled on-chain at the end of each epoch, with no Merkle root, no off-chain calculation and nobody who can decline to publish it.","url":"https://retro-rebate.pages.dev","codeRepository":"https://github.com/nirholas/retro-rebate","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"rebate, volume, epochs, no-merkle, no-admin","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"RetroRebate","description":"RetroRebate is an unaudited Uniswap v4 hook that skims each swap into a per-epoch pot and pays it back to traders pro rata by volume after the epoch closes, with no Merkle root.","url":"https://retro-rebate.pages.dev","codeRepository":"https://github.com/nirholas/retro-rebate","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"rebate, volume, epochs, no-merkle, no-admin","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -82,19 +82,28 @@
 
     <h2 id="using">Using it</h2>
     <p>
-      Uniswap v4 removed <code>hookData</code> from <code>initialize</code>, so per-pool parameters arrive out of band.
-      Fix them for a pool key whose pool does not exist yet, then initialize. Nobody can change them afterwards,
-      including you.
+      <code>skimBps</code> and <code>epochLength</code> are constructor arguments, fixed for the life of the deployment.
+      Volume is credited to the address a swap names in <code>hookData</code> (a 32-byte ABI-encoded address), or to the
+      <code>sender</code> the hook sees when there is none. Claims open once the epoch has closed.
     </p>
-    <pre><code>poolManager.initialize(key, startingSqrtPriceX96);</code></pre>
-    
+    <pre><code>RetroRebateHook hook = new RetroRebateHook{salt: salt}(poolManager, 5_000, 1 days);
+poolManager.initialize(key, startingSqrtPriceX96);   // binds this pool to the hook
+
+// after the epoch closes
+(uint256 owed0, uint256 owed1) = hook.claimable(epoch, trader);
+hook.claim(epoch, recipient);                        // called by trader</code></pre>
 
     <h3>Parameters</h3>
-    <p>This hook takes no per-pool configuration.</p>
+    <table>
+      <thead><tr><th>Constructor argument</th><th>Meaning</th><th>Limits</th></tr></thead>
+      <tbody>
+        <tr><td><code>skimBps</code></td><td>Share of each swap sent to the epoch pot, in hundredths of a bip</td><td>At most 100000 (10%), else <code>SkimTooLarge</code></td></tr>
+        <tr><td><code>epochLength</code></td><td>Epoch length in seconds</td><td>Not zero, else <code>InvalidEpoch</code></td></tr>
+      </tbody>
+    </table>
 
     <h3>From TypeScript</h3>
-    <pre><code>npm i @hookforge/sdk
-
+    <pre><code>// @hookforge/sdk is not on npm yet: build it from a clone of the HookForge repository
 import {getHook, hookAddress, poolKeyFor} from "@hookforge/sdk";
 
 const hook = getHook("retro-rebate");
